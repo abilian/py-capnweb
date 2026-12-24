@@ -57,6 +57,10 @@ async def run_tests(client: Client) -> dict[str, Any]:
     results["processArray"] = result
     assert result == [2, 4, 6, 8, 10], f"Process array failed: {result}"
 
+    nested = ["top", ["middle"], ["middle2", ["deep"], []]]
+    results["nestedEcho"] = await client.call(0, "echo", [nested])
+    assert results["nestedEcho"] == nested
+
     # Test 6: Object handling
     print("  7. Object processing...")
     result = await client.call(0, "processObject", [{"a": 1, "b": 2, "c": 3}])

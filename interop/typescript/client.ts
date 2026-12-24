@@ -6,6 +6,7 @@
  * Uses the official capnweb library for proper compatibility.
  */
 
+import { deepStrictEqual } from 'node:assert';
 import { newHttpBatchRpcSession, RpcTarget } from 'capnweb';
 
 /**
@@ -76,6 +77,10 @@ async function runTests(url: string): Promise<Record<string, any>> {
   if (JSON.stringify(result) !== JSON.stringify([2, 4, 6, 8, 10])) {
     throw new Error(`Process array failed: ${result}`);
   }
+
+  const nested = ['top', ['middle'], ['middle2', ['deep'], []]];
+  results.nestedEcho = await createSession(url).echo(nested);
+  deepStrictEqual(results.nestedEcho, nested);
 
   // Test 6: Object handling
   console.log('  7. Object processing...');

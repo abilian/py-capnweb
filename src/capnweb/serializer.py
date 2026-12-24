@@ -14,7 +14,7 @@ from typing import Any, Protocol
 from capnweb.error import RpcError
 from capnweb.payload import RpcPayload
 from capnweb.stubs import RpcPromise, RpcStub
-from capnweb.wire import WireError, WireExport, WirePromise
+from capnweb.wire import EncodedOperation, WireError, WireExport, WirePromise
 
 
 class Exporter(Protocol):
@@ -77,14 +77,14 @@ class Serializer:
             case RpcStub():
                 # Handle RPC stubs - export them
                 export_id = self.exporter.export_capability(value)
-                return WireExport(export_id).to_json()
+                return EncodedOperation(WireExport(export_id).to_json())
 
             case RpcPromise():
                 # Handle RPC promises - export them as promises
                 export_id = self.exporter.export_capability(value)
                 # Promises are exported with their promise ID
 
-                return WirePromise(export_id).to_json()
+                return EncodedOperation(WirePromise(export_id).to_json())
 
             case list():
                 # Handle lists
@@ -120,7 +120,7 @@ class Serializer:
             stack=None,  # Stack traces handled by security policy
             data=error.data,
         )
-        return wire_error.to_json()
+        return EncodedOperation(wire_error.to_json())
 
     def serialize_payload(self, payload: RpcPayload) -> Any:
         """Serialize an RpcPayload to wire format.

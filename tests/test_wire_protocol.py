@@ -4,6 +4,11 @@ import json
 
 import pytest
 
+from capnweb.error import RpcError
+from capnweb.parser import Parser
+from capnweb.serializer import Serializer
+from capnweb.session import RpcSession
+from capnweb.stubs import RpcStub
 from capnweb.wire import (
     WireCapture,
     WireError,
@@ -11,6 +16,7 @@ from capnweb.wire import (
     WirePipeline,
     WireRelease,
     WireRemap,
+    WireResolve,
     parse_wire_message,
     serialize_wire_message,
     wire_expression_from_json,
@@ -121,6 +127,57 @@ class TestWireRemap:
 
 class TestEscapedArrays:
     """Tests for escaped literal arrays [[...]]."""
+
+    @pytest.mark.parametrize(
+        ("value", "encoded"),
+        [
+            (
+                ["top", ["middle"], ["middle2", ["deep"]]],
+                [["top", [["middle"]], [["middle2", [["deep"]]]]]],
+            ),
+            ({"cells": [[], 1]}, {"cells": [[[[]], 1]]}),
+            ([], [[]]),
+        ],
+    )
+    def test_literal_arrays_in_calls_and_results(self, value, encoded):
+        # The argument vector is structural; the single argument is an expression.
+        call = ["pipeline", 0, None, [encoded]]
+        assert WirePipeline(0, args=[value]).to_json() == call
+        parsed = WirePipeline.from_json(call)
+        assert Parser(RpcSession()).parse(parsed.args).value == [value]
+
+        result = ["resolve", 1, encoded]
+        assert WireResolve(1, value).to_json() == result
+        resolved = parse_wire_message(json.dumps(result))
+        assert isinstance(resolved, WireResolve)
+        assert Parser(RpcSession()).parse(resolved.value).value == value
+
+    def test_tagged_literal_is_not_an_expression(self):
+        # A literal can have exactly the same elements as a wire operation.
+        session = RpcSession()
+        error = RpcError.bad_request("example")
+        literal = ["error", error.code.value, error.message]
+        serialized = Serializer(session).serialize([error, literal])
+        encoded = WireResolve(1, serialized).to_json()
+        assert encoded == ["resolve", 1, [[literal, [literal]]]]
+
+        decoded = wire_expression_from_json(encoded[2])
+        actual, label = Parser(session).parse(decoded).value
+        assert isinstance(actual, WireError)
+        assert label == literal
+
+    def test_nested_reference_and_matching_literal(self):
+        ref = ["export", 3]
+        call = ["pipeline", 0, None, [[[ref, [ref]]]]]
+        parsed = WirePipeline.from_json(call)
+        assert parsed.to_json() == call
+        (items,) = Parser(RpcSession()).parse(parsed.args).value
+        assert isinstance(items[0], RpcStub)
+        assert items[1] == ref
+
+    def test_argument_vector_is_not_a_tagged_expression(self):
+        parsed = WirePipeline.from_json(["pipeline", 0, None, ["date", 42]])
+        assert Parser(RpcSession()).parse(parsed.args).value == ["date", 42]
 
     def test_escaped_array_parsing(self):
         """Test that [[...]] is parsed as escaped literal."""

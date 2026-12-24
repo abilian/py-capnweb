@@ -16,7 +16,7 @@ from capnweb.hooks import (
 )
 from capnweb.payload import RpcPayload
 from capnweb.stubs import RpcPromise, RpcStub
-from capnweb.wire import WireError, WireExport
+from capnweb.wire import LiteralArray, WireError, WireExport
 from capnweb.wire import WirePromise as WirePromiseType
 
 if TYPE_CHECKING:
@@ -104,7 +104,11 @@ class Parser:
 
         # Handle lists - could be wire expressions or arrays
         if isinstance(value, list):
-            if len(value) >= 2 and isinstance(value[0], str):
+            if (
+                not isinstance(value, LiteralArray)
+                and len(value) >= 2
+                and isinstance(value[0], str)
+            ):
                 # This might be a wire expression like ["export", id]
                 wire_type = value[0]
 
