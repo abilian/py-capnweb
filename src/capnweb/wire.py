@@ -35,6 +35,19 @@ class PropertyKey:
 # Wire Expressions
 
 
+# Both markers must remain ordinary JSON-serializable lists for the low-level API.
+class EncodedOperation(list[Any]):  # noqa: FURB189
+    """An encoded RPC operation, distinct from a literal list with the same contents."""
+
+    __slots__ = ()
+
+
+class LiteralArray(list[Any]):  # noqa: FURB189
+    """A decoded literal whose first element must never be treated as an opcode."""
+
+    __slots__ = ()
+
+
 @dataclass(frozen=True)
 class WireError:
     """Error expression: ["error", type, message, stack?, data?]
@@ -172,7 +185,12 @@ class WirePipeline:
             if len(arr) > 2 and arr[2]
             else None
         )
-        args = wire_expression_from_json(arr[3]) if len(arr) > 3 else None
+        raw_args = arr[3] if len(arr) > 3 else None
+        if isinstance(raw_args, list):
+            # The argument vector contains expressions; it is not itself an expression.
+            args = LiteralArray(wire_expression_from_json(arg) for arg in raw_args)
+        else:
+            args = wire_expression_from_json(raw_args)
         return WirePipeline(import_id, property_path, args)
 
 
@@ -281,30 +299,9 @@ def wire_expression_from_json(value: Any) -> WireExpression:  # noqa: C901
         if not value:
             return value
 
-        # Check for escaped literal arrays: [[...]]
-        # If the array has exactly one element and that element is also an array,
-        # it's likely an escaped literal (unless it's a VALID special form)
+        # A wrapper always denotes a literal array, even when its data resembles an opcode.
         if len(value) == 1 and isinstance(value[0], list):
-            inner = value[0]
-            # Check if the inner array is a VALID special form
-            # Not just starts with a keyword, but has correct structure
-            is_valid_special_form = False
-            if inner and isinstance(inner[0], str):
-                tag = inner[0]
-                if (
-                    (tag == "error" and len(inner) >= 3)
-                    or (tag in {"import", "export", "promise"} and len(inner) == 2)
-                    or (tag == "pipeline" and len(inner) >= 2)
-                    or (tag == "date" and len(inner) == 2)
-                    or (tag == "remap" and len(inner) == 5)
-                ):
-                    is_valid_special_form = True
-
-            if is_valid_special_form:
-                # This is a valid special form, parse it
-                return wire_expression_from_json(inner)
-            # This is an escaped literal array, unwrap it
-            return [wire_expression_from_json(item) for item in inner]
+            return LiteralArray(wire_expression_from_json(item) for item in value[0])
 
         # Check for special forms (arrays starting with a string)
         if isinstance(value[0], str):
@@ -316,8 +313,7 @@ def wire_expression_from_json(value: Any) -> WireExpression:  # noqa: C901
                 # expressions that the Parser needs to handle to create RpcStubs.
                 # Only convert wire-level expressions (error, pipeline, date, remap).
                 case "import" | "export" | "promise":
-                    # Leave these as plain lists for the Parser
-                    return value
+                    return EncodedOperation(value)
                 case "pipeline":
                     return WirePipeline.from_json(value)
                 case "date":
@@ -340,8 +336,7 @@ def wire_expression_to_json(expr: WireExpression, escape_arrays: bool = False) -
 
     Args:
         expr: The expression to convert
-        escape_arrays: Whether to escape literal arrays by wrapping them (for pipeline arguments).
-                       Set to True only for pipeline argument values to match TypeScript behavior.
+        escape_arrays: Wrap each literal array in an expression (call arguments and results).
     """
     match expr:
         case None | bool() | int() | float() | str():
@@ -353,15 +348,12 @@ def wire_expression_to_json(expr: WireExpression, escape_arrays: bool = False) -
                 k: wire_expression_to_json(v, escape_arrays) for k, v in expr.items()
             }
 
+        case EncodedOperation():
+            return expr
+
         case list():
-            # Recursively serialize list items (don't propagate escaping to nested items)
-            serialized = [wire_expression_to_json(item, False) for item in expr]
-            # Escape arrays when needed based on context
-            if escape_arrays and serialized:
-                # In TypeScript wire protocol, literal arrays must be escaped with extra wrapping
-                # to distinguish them from protocol expressions
-                return [serialized]
-            return serialized
+            items = [wire_expression_to_json(item, escape_arrays) for item in expr]
+            return [items] if escape_arrays else items
 
         case (
             WireError()
